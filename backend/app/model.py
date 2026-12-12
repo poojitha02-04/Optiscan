@@ -7,11 +7,18 @@ from pathlib import Path
 from typing import Dict, Mapping, Optional, OrderedDict
 import threading
 
+import os
+
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+
 import numpy as np
 from PIL import Image
 import torch
 import torch.nn as nn
 
+torch.set_num_threads(1)
+torch.set_num_interop_threads(1)
 from app.config import CLASS_NAMES, IMAGE_SIZE, MODEL_PATH
 
 
