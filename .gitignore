@@ -27,3 +27,4 @@ venv/
 # OS files
 .DS_Store
 Thumbs.db
+backend/models/glaucoma_model_final.pth
