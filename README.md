@@ -2,7 +2,6 @@
 
 OptiScan aims to support early screening of diabetic retinopathy through automated retinal image analysis. It processes retinal fundus images and predicts the severity level using a trained deep learning model.
 
-> **Disclaimer:** OptiScan is an educational screening prototype and is **not** a clinical diagnostic system. Always consult a qualified ophthalmologist or healthcare professional for medical diagnosis.
 
 **Live Application:** https://optiscan-ryde.vercel.app
 
@@ -115,4 +114,3 @@ Then open `http://localhost:5173` in your browser.
 ## Deployment
 
 - **Live Application:** https://optiscan-ryde.vercel.app
-- **Repository:** https://github.com/poojitha02-04/Optiscan

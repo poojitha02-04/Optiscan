@@ -2,7 +2,7 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 python-multipart>=0.0.12
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.6.0+cpu
+torch==2.6.0+cpugit diff backend/requirements.txt
 pillow>=11.0.0
 numpy>=2.1.0
 pydantic>=2.9.0
