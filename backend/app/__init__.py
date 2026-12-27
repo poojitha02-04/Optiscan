@@ -1,1 +1,1 @@
-"""G-Eye backend package."""
+"""OptiScan backend package."""

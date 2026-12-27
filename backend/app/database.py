@@ -1,26 +1,44 @@
-"""SQLite persistence layer for G-Eye Diabetic Retinopathy screening history."""
+"""SQLite persistence layer for OptiScan Diabetic Retinopathy screening history."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from app.config import CLASS_NAMES, DB_PATH
 
+SQLITE_CONNECT_TIMEOUT_SECONDS = 10.0
+SQLITE_BUSY_TIMEOUT_MS = 5000
 
-def _connect(db_path: Path) -> sqlite3.Connection:
+
+@contextmanager
+def _connection(db_path: Path) -> Iterator[sqlite3.Connection]:
+    """Open a managed SQLite connection with WAL mode, transaction handling, and cleanup."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=SQLITE_CONNECT_TIMEOUT_SECONDS)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
+        conn.execute("PRAGMA foreign_keys = ON")
+        # WAL improves concurrent read/write behavior without affecting existing data.
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db(db_path: Path = DB_PATH) -> None:
-    """Create or migrate the predictions table if it does not already exist."""
-    with _connect(db_path) as conn:
+    """Create or migrate the predictions table and indexes without deleting existing data."""
+    with _connection(db_path) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS predictions (
@@ -42,11 +60,31 @@ def init_db(db_path: Path = DB_PATH) -> None:
         }
         if "stored_image_name" not in existing_cols:
             conn.execute("ALTER TABLE predictions ADD COLUMN stored_image_name TEXT")
-        conn.commit()
+
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_predictions_created_at
+            ON predictions (created_at DESC)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_predictions_predicted_class
+            ON predictions (predicted_class)
+            """
+        )
 
 
 def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
-    raw_probs = json.loads(row["probabilities_json"]) if row["probabilities_json"] else {}
+    raw_probs: Dict[str, Any] = {}
+    if row["probabilities_json"]:
+        try:
+            decoded = json.loads(row["probabilities_json"])
+            if isinstance(decoded, dict):
+                raw_probs = decoded
+        except (json.JSONDecodeError, TypeError):
+            raw_probs = {}
+
     # Keep only valid DR classes in canonical order
     probabilities: Dict[str, float] = {
         cls: float(raw_probs.get(cls, 0.0)) for cls in CLASS_NAMES
@@ -61,7 +99,9 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         predicted_class = best_cls
         confidence = probabilities[best_cls]
 
-    stored_image_name = row["stored_image_name"] if "stored_image_name" in row.keys() else None
+    stored_image_name = (
+        row["stored_image_name"] if "stored_image_name" in row.keys() else None
+    )
 
     return {
         "id": row["id"],
@@ -91,7 +131,7 @@ def insert_prediction(
     created_at = datetime.now(timezone.utc).isoformat()
     probabilities_json = json.dumps(probabilities)
 
-    with _connect(db_path) as conn:
+    with _connection(db_path) as conn:
         cursor = conn.execute(
             """
             INSERT INTO predictions (
@@ -116,11 +156,12 @@ def insert_prediction(
                 stored_image_name,
             ),
         )
-        conn.commit()
         record_id = cursor.lastrowid
         row = conn.execute(
             "SELECT * FROM predictions WHERE id = ?", (record_id,)
         ).fetchone()
+        if row is None:
+            raise sqlite3.DatabaseError("Failed to read back inserted prediction record.")
         return _row_to_dict(row)
 
 
@@ -128,54 +169,60 @@ def update_stored_image_name(
     record_id: int, stored_image_name: str, db_path: Path = DB_PATH
 ) -> Optional[Dict[str, Any]]:
     """Attach the saved preview filename to a newly inserted record."""
-    with _connect(db_path) as conn:
+    with _connection(db_path) as conn:
         conn.execute(
             "UPDATE predictions SET stored_image_name = ? WHERE id = ?",
             (stored_image_name, record_id),
         )
-        conn.commit()
         row = conn.execute(
             "SELECT * FROM predictions WHERE id = ?", (record_id,)
         ).fetchone()
         return _row_to_dict(row) if row else None
+
+
+def delete_prediction(record_id: int, db_path: Path = DB_PATH) -> bool:
+    """Delete a prediction record by primary key (used for rollback on save error)."""
+    with _connection(db_path) as conn:
+        cursor = conn.execute("DELETE FROM predictions WHERE id = ?", (record_id,))
+        return cursor.rowcount > 0
 
 
 def list_predictions(
     limit: int = 100, offset: int = 0, db_path: Path = DB_PATH
 ) -> Dict[str, Any]:
     """Return DR summary metrics and paginated prediction history ordered newest first."""
-    with _connect(db_path) as conn:
+    with _connection(db_path) as conn:
         all_rows = conn.execute("SELECT * FROM predictions ORDER BY id DESC").fetchall()
 
-        distribution: Dict[str, int] = {name: 0 for name in CLASS_NAMES}
-        confidences: List[float] = []
-        parsed_rows: List[Dict[str, Any]] = []
+    distribution: Dict[str, int] = {name: 0 for name in CLASS_NAMES}
+    confidences: List[float] = []
+    parsed_rows: List[Dict[str, Any]] = []
 
-        for r in all_rows:
-            item = _row_to_dict(r)
-            if item["predicted_class"] in distribution:
-                distribution[item["predicted_class"]] += 1
-                confidences.append(float(item["confidence"]))
-                parsed_rows.append(item)
+    for row in all_rows:
+        item = _row_to_dict(row)
+        if item["predicted_class"] in distribution:
+            distribution[item["predicted_class"]] += 1
+            confidences.append(float(item["confidence"]))
+            parsed_rows.append(item)
 
-        total = len(parsed_rows)
-        avg_conf = sum(confidences) / len(confidences) if confidences else 0.0
-        paged = parsed_rows[offset : offset + limit]
+    total = len(parsed_rows)
+    avg_conf = sum(confidences) / len(confidences) if confidences else 0.0
+    paged = parsed_rows[offset : offset + limit]
 
-        return {
-            "total": total,
-            "class_distribution": distribution,
-            "average_confidence": avg_conf,
-            "items": paged,
-        }
+    return {
+        "total": total,
+        "class_distribution": distribution,
+        "average_confidence": avg_conf,
+        "items": paged,
+    }
 
 
 def get_prediction_by_id(
     record_id: int, db_path: Path = DB_PATH
 ) -> Optional[Dict[str, Any]]:
     """Fetch a single prediction record by primary key."""
-    with _connect(db_path) as conn:
+    with _connection(db_path) as conn:
         row = conn.execute(
             "SELECT * FROM predictions WHERE id = ?", (record_id,)
         ).fetchone()
-        return _row_to_dict(row) if row else None
+    return _row_to_dict(row) if row else None

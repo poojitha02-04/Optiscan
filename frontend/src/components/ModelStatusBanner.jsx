@@ -12,7 +12,7 @@ export default function ModelStatusBanner({ health, healthError, onRefresh }) {
                 FastAPI Backend Unreachable
               </h3>
               <p className="mt-0.5 text-sm text-rose-700">
-                Could not connect to the G-Eye backend service ({healthError}).
+                Could not connect to the OptiScan backend service ({healthError}).
                 Start the FastAPI server on port 8000 and retry.
               </p>
             </div>
@@ -51,7 +51,7 @@ export default function ModelStatusBanner({ health, healthError, onRefresh }) {
                 <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">
                   backend/models/dr_cnn_model.pth
                 </code>
-                . G-Eye never generates simulated predictions.
+                . OptiScan never generates simulated predictions.
               </p>
               {health.error && (
                 <p className="mt-1.5 rounded-lg bg-amber-100/80 px-2.5 py-1.5 font-mono text-xs text-amber-950">

@@ -1,25 +1,29 @@
+import { lazy, Suspense } from "react";
 import {
   BookOpen,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
   FileImage,
+  Loader2,
   Maximize2,
   UploadCloud,
 } from "lucide-react";
+import { resolveApiUrl } from "../api/client";
 import {
   formatPercent,
   formatTimestamp,
   getClassMeta,
 } from "../constants/drClasses";
 import DisclaimerBox from "./DisclaimerBox";
-import ProbabilityChart from "./ProbabilityChart";
+
+const ProbabilityChart = lazy(() => import("./ProbabilityChart"));
 
 export default function PredictionDetailCard({ record, previewUrl, onUploadAnother }) {
   if (!record) return null;
 
   const meta = getClassMeta(record.predicted_class);
-  const displayImageUrl = previewUrl || record.image_url || null;
+  const displayImageUrl = previewUrl || resolveApiUrl(record.image_url) || null;
   const scorePct = Math.round(Number(record.confidence || 0) * 1000) / 10;
 
   return (
@@ -171,10 +175,19 @@ export default function PredictionDetailCard({ record, previewUrl, onUploadAnoth
               Retinopathy classes; not calibrated clinical probabilities.
             </p>
             <div className="mt-4">
-              <ProbabilityChart
-                probabilities={record.probabilities}
-                predictedClass={record.predicted_class}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex h-56 items-center justify-center gap-2 rounded-xl border border-slate-100 bg-slate-50 text-xs text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
+                    Loading chart...
+                  </div>
+                }
+              >
+                <ProbabilityChart
+                  probabilities={record.probabilities}
+                  predictedClass={record.predicted_class}
+                />
+              </Suspense>
             </div>
           </div>
         </div>

@@ -44,7 +44,9 @@ Optiscan/
 │   ├── models/
 │   │   └── dr_cnn_model.pth
 │   ├── tests/
-│   │   └── test_api.py
+│   │   ├── test_api.py
+│   │   └── test_evaluation.py
+│   ├── evaluate.py
 │   └── requirements.txt
 │
 ├── frontend/
@@ -55,6 +57,7 @@ Optiscan/
 │   │   ├── constants/
 │   │   │   └── drClasses.js
 │   │   └── pages/
+│   ├── .env.example
 │   ├── index.html
 │   ├── package.json
 │   └── vite.config.js
@@ -86,18 +89,34 @@ The dataset is used to train the CNN model for five-class diabetic retinopathy c
 - Node.js and npm
 - Git
 
-### 1. Backend Setup (FastAPI + PyTorch)
+### 1. Backend Setup (FastAPI + PyTorch, Python 3.12)
 
 ```powershell
 cd backend
-python -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\activate
+pip install --upgrade pip
 pip install -r requirements.txt
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 - **Backend URL:** http://127.0.0.1:8000
 - **API Documentation:** http://127.0.0.1:8000/docs
+- **Optional environment variables:**
+  - `CORS_ORIGINS`: Comma-separated list of allowed browser origins
+  - `OPTISCAN_DB_PATH`: Override SQLite database path (defaults to `backend/data/g_eye.db` to preserve existing records)
+  - `OPTISCAN_MODEL_PATH`: Override model checkpoint path (defaults to `backend/models/dr_cnn_model.pth`)
+
+### Running Backend Tests & Standalone Evaluation
+
+```powershell
+cd backend
+.venv\Scripts\activate
+python -m pytest -v
+
+# Evaluate on an independent labeled test dataset:
+python evaluate.py --data-dir path/to/test_dataset --output-json evaluation_report.json
+```
 
 ### 2. Frontend Setup (React + Vite)
 
@@ -109,7 +128,11 @@ npm install
 npm run dev
 ```
 
-Then open `http://localhost:5173` in your browser.
+Then open `http://localhost:5173` in your browser. For production deployments where the frontend and backend run on different origins, set `VITE_API_BASE_URL` (see `frontend/.env.example`) to your backend origin without a trailing slash (e.g. `https://your-backend.example.com`).
+
+### Security Note
+
+OptiScan is currently an educational single-workspace prototype without user authentication or per-user authorization on prediction history and stored images. Do not expose real patient data or operate it as a multi-user clinical system until authentication, ownership checks, HTTPS, and compliance controls are implemented. See `CODE_REVIEW_FIXES.md` for details.
 
 ## Deployment
 

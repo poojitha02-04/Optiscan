@@ -1,4 +1,25 @@
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
+const rawBase = (import.meta.env.VITE_API_BASE_URL || "/api").trim();
+export const API_BASE = rawBase.replace(/\/+$/, "") || "/api";
+
+/**
+ * Resolve a backend-relative URL (including legacy "/api/history/{id}/image"
+ * values returned by the API) against the configured VITE_API_BASE_URL.
+ */
+export function resolveApiUrl(path) {
+  if (!path) return null;
+  if (/^https?:\/\//i.test(path) || path.startsWith("blob:") || path.startsWith("data:")) {
+    return path;
+  }
+
+  let normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  // Strip leading "/api" prefix from API-returned paths so they work whether
+  // VITE_API_BASE_URL is "/api" (local proxy), "https://host", or "https://host/api".
+  if (normalizedPath === "/api" || normalizedPath.startsWith("/api/")) {
+    normalizedPath = normalizedPath.slice(4) || "/";
+  }
+
+  return `${API_BASE}${normalizedPath}`;
+}
 
 export class ApiError extends Error {
   constructor(message, status, code = null, details = null) {

@@ -1,4 +1,4 @@
-"""Pydantic schemas for G-Eye Diabetic Retinopathy FastAPI endpoints."""
+"""Pydantic schemas for OptiScan Diabetic Retinopathy FastAPI endpoints."""
 
 from typing import Dict, List, Optional
 from pydantic import BaseModel, Field

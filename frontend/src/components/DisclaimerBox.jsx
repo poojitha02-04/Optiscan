@@ -3,7 +3,7 @@ import { ShieldAlert } from "lucide-react";
 export default function DisclaimerBox({ text }) {
   const message =
     text ||
-    "Educational & Experimental Screening Prototype Only: G-Eye screens retinal fundus images for Diabetic Retinopathy and is NOT a medical diagnosis. Displayed percentages are uncalibrated softmax model scores—not clinical probabilities or diagnostic certainty. Always consult a qualified ophthalmologist or healthcare professional for medical evaluation.";
+    "Educational & Experimental Screening Prototype Only: OptiScan screens retinal fundus images for Diabetic Retinopathy and is NOT a medical diagnosis. Displayed percentages are uncalibrated softmax model scores—not clinical probabilities or diagnostic certainty. Always consult a qualified ophthalmologist or healthcare professional for medical evaluation.";
 
   return (
     <div className="rounded-2xl border border-sky-200 bg-sky-50/75 p-4 text-sky-950">

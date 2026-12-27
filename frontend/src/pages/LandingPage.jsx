@@ -35,7 +35,7 @@ export default function LandingPage({ health, healthError, onRefreshHealth }) {
             </div>
 
             <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-5xl">
-              G-Eye – Diabetic Retinopathy{" "}
+              OptiScan – Diabetic Retinopathy{" "}
               <span className="bg-gradient-to-r from-sky-600 to-teal-600 bg-clip-text text-transparent">
                 Screening System
               </span>

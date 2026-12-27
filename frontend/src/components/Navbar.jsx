@@ -49,7 +49,7 @@ export default function Navbar({ health, healthError }) {
           </div>
           <div>
             <span className="text-lg font-bold tracking-tight text-slate-900">
-              G-Eye
+              OptiScan
             </span>
             <p className="hidden text-xs font-medium text-slate-500 sm:block">
               Diabetic Retinopathy Screening System

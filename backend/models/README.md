@@ -1,4 +1,4 @@
-# G-Eye Model Weights Directory
+# OptiScan Model Weights Directory
 
 Place your Kaggle-trained PyTorch CNN model weights in this folder with the exact filename:
 

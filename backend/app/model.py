@@ -1,25 +1,35 @@
-"""PyTorch CNN architecture, preprocessing, and inference service for Diabetic Retinopathy."""
+"""PyTorch CNN architecture, preprocessing, and inference service for OptiScan."""
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Dict, Mapping, Optional, OrderedDict
-import threading
-
 import os
+from pathlib import Path
+import threading
+from typing import Dict, Mapping, Optional
 
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 import numpy as np
 from PIL import Image
 import torch
 import torch.nn as nn
 
-torch.set_num_threads(1)
-torch.set_num_interop_threads(1)
 from app.config import CLASS_NAMES, IMAGE_SIZE, MODEL_PATH
+
+torch.set_num_threads(1)
+try:
+    torch.set_num_interop_threads(1)
+except RuntimeError:
+    # Inter-op threads cannot be changed once PyTorch parallel work has started.
+    pass
+
+# Explicitly supported wrapper keys in serialized checkpoint dictionaries
+KNOWN_CHECKPOINT_KEYS: tuple[str, ...] = ("model_state_dict", "state_dict")
+# Explicitly supported DataParallel/DDP key prefix
+MODULE_PREFIX = "module."
 
 
 class RetinalDRCNN(nn.Module):
@@ -80,65 +90,104 @@ def preprocess_fundus_image(image: Image.Image) -> torch.Tensor:
     return tensor
 
 
-def _extract_raw_state_dict(loaded_obj: object) -> Mapping[str, torch.Tensor]:
-    """Extract a state_dict mapping from common PyTorch save formats."""
-    if isinstance(loaded_obj, nn.Module):
-        return loaded_obj.state_dict()
+def _extract_raw_state_dict(loaded_obj: object) -> Mapping[str, object]:
+    """Extract a state_dict mapping from explicitly supported safe checkpoint formats.
 
-    if isinstance(loaded_obj, Mapping):
-        for key in ("model_state_dict", "state_dict"):
-            nested = loaded_obj.get(key)
-            if isinstance(nested, Mapping):
-                return nested
-        return loaded_obj
+    Supported formats (loaded with weights_only=True):
+    - Raw state_dict mapping ({param_name: tensor})
+    - Checkpoint dictionary containing 'model_state_dict' or 'state_dict'
+    """
+    if not isinstance(loaded_obj, Mapping):
+        raise ValueError(
+            f"Unsupported checkpoint format ({type(loaded_obj).__name__}). "
+            "Expected a PyTorch state_dict mapping loaded with weights_only=True."
+        )
 
-    raise ValueError(
-        f"Unsupported checkpoint format ({type(loaded_obj).__name__}). "
-        "Expected a PyTorch state_dict."
-    )
+    for key in KNOWN_CHECKPOINT_KEYS:
+        if key in loaded_obj:
+            nested = loaded_obj[key]
+            if not isinstance(nested, Mapping):
+                raise ValueError(
+                    f"Checkpoint key '{key}' must contain a state_dict mapping, "
+                    f"got {type(nested).__name__}."
+                )
+            return nested
+
+    return loaded_obj
 
 
 def _align_state_dict(
-    model: RetinalDRCNN, raw_state_dict: Mapping[str, torch.Tensor]
+    model: RetinalDRCNN, raw_state_dict: Mapping[str, object]
 ) -> OrderedDict[str, torch.Tensor]:
-    """Verify exact state_dict keys and shapes against RetinalDRCNN."""
+    """Strictly validate checkpoint keys, tensor types, shapes, and finiteness.
+
+    Does NOT perform unsafe positional key matching. The only normalized prefix
+    is the standard PyTorch DataParallel/DDP 'module.' prefix.
+    """
     expected_sd = model.state_dict()
     expected_keys = list(expected_sd.keys())
+    expected_key_set = set(expected_keys)
 
-    cleaned: dict[str, torch.Tensor] = {
-        (k[7:] if k.startswith("module.") else k): v
-        for k, v in raw_state_dict.items()
-        if isinstance(v, torch.Tensor)
-    }
+    cleaned: dict[str, torch.Tensor] = {}
+    for raw_key, value in raw_state_dict.items():
+        if not isinstance(raw_key, str):
+            raise ValueError(
+                f"Invalid checkpoint parameter key type: {type(raw_key).__name__}."
+            )
+        if not isinstance(value, torch.Tensor):
+            raise ValueError(
+                f"Checkpoint entry '{raw_key}' must be a torch.Tensor, "
+                f"got {type(value).__name__}."
+            )
 
-    if set(cleaned.keys()) == set(expected_keys):
-        for key in expected_keys:
-            if tuple(cleaned[key].shape) != tuple(expected_sd[key].shape):
-                raise ValueError(
-                    f"Shape mismatch for parameter '{key}': "
-                    f"expected {tuple(expected_sd[key].shape)}, got {tuple(cleaned[key].shape)}."
-                )
-        return type(expected_sd)((k, cleaned[k]) for k in expected_keys)
+        normalized_key = (
+            raw_key[len(MODULE_PREFIX) :]
+            if raw_key.startswith(MODULE_PREFIX)
+            else raw_key
+        )
+        if normalized_key in cleaned:
+            raise ValueError(
+                f"Duplicate parameter key '{normalized_key}' detected after "
+                f"stripping '{MODULE_PREFIX}' prefix."
+            )
+        cleaned[normalized_key] = value
 
-    raw_items = list(cleaned.items())
-    if len(raw_items) != len(expected_keys):
+    actual_key_set = set(cleaned.keys())
+    if actual_key_set != expected_key_set:
+        missing = sorted(expected_key_set - actual_key_set)
+        unexpected = sorted(actual_key_set - expected_key_set)
+        details: list[str] = []
+        if missing:
+            details.append(f"missing keys: {missing}")
+        if unexpected:
+            details.append(f"unexpected keys: {unexpected}")
         raise ValueError(
-            f"Architecture mismatch: expected {len(expected_keys)} parameter tensors, "
-            f"found {len(raw_items)} in checkpoint."
+            "Checkpoint state_dict keys do not match RetinalDRCNN ("
+            + "; ".join(details)
+            + "). Unsafe positional matching is disabled."
         )
 
-    aligned = type(expected_sd)()
-    for expected_key, (raw_key, tensor) in zip(expected_keys, raw_items):
-        expected_shape = tuple(expected_sd[expected_key].shape)
-        actual_shape = tuple(tensor.shape)
-        if actual_shape != expected_shape:
+    validated: OrderedDict[str, torch.Tensor] = OrderedDict()
+    for key in expected_keys:
+        tensor = cleaned[key]
+        expected_tensor = expected_sd[key]
+        if tuple(tensor.shape) != tuple(expected_tensor.shape):
             raise ValueError(
-                f"Architecture mismatch at '{raw_key}' -> '{expected_key}': "
-                f"expected shape {expected_shape}, got {actual_shape}."
+                f"Shape mismatch for parameter '{key}': "
+                f"expected {tuple(expected_tensor.shape)}, got {tuple(tensor.shape)}."
             )
-        aligned[expected_key] = tensor
+        if not tensor.is_floating_point():
+            raise ValueError(
+                f"Dtype mismatch for parameter '{key}': "
+                f"expected floating-point tensor, got {tensor.dtype}."
+            )
+        if not bool(torch.isfinite(tensor).all().item()):
+            raise ValueError(
+                f"Invalid non-finite (NaN/Inf) weights detected in parameter '{key}'."
+            )
+        validated[key] = tensor
 
-    return aligned
+    return validated
 
 
 class DRModelService:
@@ -154,7 +203,7 @@ class DRModelService:
         self.status_message: str = "Model has not been initialized yet."
 
     def load(self) -> bool:
-        """Load the trained PyTorch state_dict from disk into eval() mode."""
+        """Load the trained PyTorch state_dict safely using weights_only=True."""
         with self._lock:
             if not self.model_path.exists():
                 self._model = None
@@ -168,19 +217,16 @@ class DRModelService:
                 return False
 
             try:
-                try:
-                    loaded_obj = torch.load(
-                        self.model_path, map_location=self.device, weights_only=True
-                    )
-                except Exception:
-                    loaded_obj = torch.load(
-                        self.model_path, map_location=self.device, weights_only=False
-                    )
+                loaded_obj = torch.load(
+                    self.model_path,
+                    map_location=self.device,
+                    weights_only=True,
+                )
 
                 raw_state_dict = _extract_raw_state_dict(loaded_obj)
                 model = RetinalDRCNN(num_classes=len(CLASS_NAMES))
-                aligned_state_dict = _align_state_dict(model, raw_state_dict)
-                model.load_state_dict(aligned_state_dict, strict=True)
+                validated_state_dict = _align_state_dict(model, raw_state_dict)
+                model.load_state_dict(validated_state_dict, strict=True)
                 model.to(self.device)
                 model.eval()
 

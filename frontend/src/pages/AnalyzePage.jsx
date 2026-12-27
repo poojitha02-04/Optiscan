@@ -34,6 +34,8 @@ function validateImageFile(file) {
 
 export default function AnalyzePage({ health, healthError, onRefreshHealth }) {
   const inputRef = useRef(null);
+  const requestIdRef = useRef(0);
+  const isMountedRef = useRef(true);
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [dragActive, setDragActive] = useState(false);
@@ -43,12 +45,26 @@ export default function AnalyzePage({ health, healthError, onRefreshHealth }) {
   const [result, setResult] = useState(null);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      isMountedRef.current = false;
+      requestIdRef.current += 1;
+    };
+  }, []);
+
+  // Single source of truth for object URL lifecycle:
+  // revokes the previous URL whenever previewUrl changes or on unmount.
+  useEffect(() => {
+    if (!previewUrl) return undefined;
+    return () => {
+      URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
 
   const handleFileSelection = (file) => {
+    // Invalidate any in-flight request so stale responses never overwrite new state.
+    requestIdRef.current += 1;
+    setAnalyzing(false);
     setApiError(null);
     setResult(null);
 
@@ -56,15 +72,14 @@ export default function AnalyzePage({ health, healthError, onRefreshHealth }) {
     if (err) {
       setValidationError(err);
       setSelectedFile(null);
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-        setPreviewUrl(null);
+      setPreviewUrl(null);
+      if (inputRef.current) {
+        inputRef.current.value = "";
       }
       return;
     }
 
     setValidationError(null);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
   };
@@ -80,14 +95,13 @@ export default function AnalyzePage({ health, healthError, onRefreshHealth }) {
   };
 
   const handleClear = () => {
+    requestIdRef.current += 1;
+    setAnalyzing(false);
     setSelectedFile(null);
     setValidationError(null);
     setApiError(null);
     setResult(null);
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-      setPreviewUrl(null);
-    }
+    setPreviewUrl(null);
     if (inputRef.current) {
       inputRef.current.value = "";
     }
@@ -95,18 +109,28 @@ export default function AnalyzePage({ health, healthError, onRefreshHealth }) {
 
   const handleAnalyze = async () => {
     if (!selectedFile) return;
+    const currentRequestId = requestIdRef.current + 1;
+    requestIdRef.current = currentRequestId;
     setAnalyzing(true);
     setApiError(null);
 
     try {
       const prediction = await predictImage(selectedFile);
+      if (!isMountedRef.current || requestIdRef.current !== currentRequestId) {
+        return;
+      }
       setResult(prediction);
       onRefreshHealth?.();
     } catch (err) {
+      if (!isMountedRef.current || requestIdRef.current !== currentRequestId) {
+        return;
+      }
       setApiError(err.message || "Failed to analyze retinal image.");
       onRefreshHealth?.();
     } finally {
-      setAnalyzing(false);
+      if (isMountedRef.current && requestIdRef.current === currentRequestId) {
+        setAnalyzing(false);
+      }
     }
   };
 
