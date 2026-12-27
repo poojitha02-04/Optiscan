@@ -2,7 +2,6 @@
 
 OptiScan aims to support early screening of diabetic retinopathy through automated retinal image analysis. It processes retinal fundus images and predicts the severity level using a trained deep learning model.
 
-
 **Live Application:** https://optiscan-ryde.vercel.app
 
 ## Features
@@ -46,6 +45,7 @@ Optiscan/
 │   ├── tests/
 │   │   ├── test_api.py
 │   │   └── test_evaluation.py
+│   ├── README.md
 │   ├── evaluate.py
 │   └── requirements.txt
 │
@@ -112,9 +112,14 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```powershell
 cd backend
 .venv\Scripts\activate
+
+# Check Python syntax
+python -m compileall app tests evaluate.py
+
+# Run backend tests
 python -m pytest -v
 
-# Evaluate on an independent labeled test dataset:
+# Evaluate on an independent labeled test dataset
 python evaluate.py --data-dir path/to/test_dataset --output-json evaluation_report.json
 ```
 

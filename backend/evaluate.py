@@ -41,9 +41,15 @@ def compute_classification_metrics(
     Metrics returned:
     - accuracy: overall fraction of correct predictions
     - macro_precision: unweighted mean of per-class precision (defined classes)
+<<<<<<< HEAD
     - macro_recall: unweighted mean of per-class recall / sensitivity
     - macro_f1: unweighted mean of per-class F1-score
     - macro_specificity: unweighted mean of per-class specificity
+=======
+    - macro_recall_sensitivity: unweighted mean of per-class recall / sensitivity
+    - macro_specificity: unweighted mean of per-class specificity
+    - macro_f1: unweighted mean of per-class F1-score
+>>>>>>> 098f993 (Improve OptiScan backend and frontend)
     - confusion_matrix: rows=true class, cols=predicted class
     - per_class: dict of precision, recall (sensitivity), specificity, f1, support
     """
